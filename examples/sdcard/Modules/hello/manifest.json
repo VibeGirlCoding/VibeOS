@@ -1,0 +1,10 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "category": "Examples",
+  "version": "1.0.0",
+  "summary": "Example Lua module",
+  "icon": "H",
+  "apiVersion": 1,
+  "entry": "main.lua"
+}
