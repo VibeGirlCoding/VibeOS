@@ -1,6 +1,6 @@
 # VibeOS
 
-**Version:** `0.1.0-alpha.2` — early alpha, not intended for general use.
+**Version:** `0.1.0` — stable release.
 
 > **SD card required:** VibeOS requires a mounted FAT32 microSD card to
 > function properly. System settings, touch calibration, Lua modules, and

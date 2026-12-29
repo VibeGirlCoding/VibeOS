@@ -12,9 +12,13 @@
 #include "display.h"
 #include "module_runtime.h"
 
-CYD lcd;
+CYD displayDevice;
+lgfx::LGFX_Sprite screenshotCanvas(&displayDevice);
 
 namespace {
+
+lgfx::LovyanGFX* drawingTarget = &displayDevice;
+#define lcd (*drawingTarget)
 
 constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
   return ((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3);
@@ -30,8 +34,14 @@ constexpr uint16_t COLOR_CYAN = rgb565(0, 216, 255);
 constexpr uint16_t COLOR_PURPLE = rgb565(160, 32, 240);
 constexpr uint16_t COLOR_GRID = rgb565(3, 10, 28);
 constexpr uint16_t COLOR_WARNING = COLOR_PINK;
+constexpr uint16_t CATEGORY_ACCENTS[ModuleRuntime::MAX_MODULES] = {
+    rgb565(0, 216, 255),    rgb565(72, 214, 130),  rgb565(255, 150, 72),
+    rgb565(255, 94, 130),   rgb565(96, 144, 255),  rgb565(245, 220, 77),
+    rgb565(43, 203, 187),   rgb565(206, 138, 255), rgb565(165, 217, 74),
+    rgb565(238, 119, 85),   rgb565(84, 180, 232),  rgb565(237, 120, 203),
+};
 
-constexpr char APP_VERSION[] = "0.1.0-alpha.2";
+constexpr char APP_VERSION[] = "0.1.0";
 constexpr int16_t SCREEN_WIDTH = 240;
 constexpr int16_t SCREEN_HEIGHT = 320;
 constexpr int16_t WINDOW_X = 6;
@@ -102,6 +112,8 @@ constexpr int16_t CATEGORY_MENU_ROW_GAP = 4;
 constexpr size_t CATEGORY_APPS_PER_PAGE = 2;
 constexpr int16_t CATEGORY_MENU_PAGER_Y = 244;
 constexpr int16_t CATEGORY_MENU_PAGER_HEIGHT = 28;
+constexpr int16_t SCREENSHOT_BUTTON_SIZE = 24;
+constexpr uint32_t SCREENSHOT_DOUBLE_TAP_MS = 650;
 constexpr int16_t WIFI_STATUS_Y = 72;
 constexpr int16_t WIFI_STATUS_HEIGHT = 30;
 constexpr int16_t WIFI_NETWORKS_Y = 108;
@@ -131,6 +143,7 @@ constexpr char TOUCH_CALIBRATION_TEMP_PATH[] =
     "/.vibeos/system/touch.tmp";
 constexpr char TOUCH_CALIBRATION_BACKUP_PATH[] =
     "/.vibeos/system/touch.bak";
+constexpr char SCREENSHOTS_DIRECTORY[] = "/Screenshots";
 constexpr char FIRMWARE_UPDATE_PATH[] =
     "/.vibeos/firmware/incoming/update.bin";
 constexpr int8_t SD_CS_PIN = 5;
@@ -205,6 +218,8 @@ bool categoryMenuOpen = false;
 char selectedCategory[16] = {};
 size_t categoryMenuPage = 0;
 size_t rootCategoryPage = 0;
+bool screenshotTapPending = false;
+uint32_t screenshotTapAt = 0;
 bool firmwareUpdateConfirmPending = false;
 bool firmwareUpdateFailed = false;
 char firmwareUpdateMessage[96] = {};
@@ -795,6 +810,19 @@ void drawBeveledPanel(int16_t x, int16_t y, int16_t width, int16_t height,
   lcd.drawFastVLine(x + width - 2, y + 1, height - 2, COLOR_PURPLE);
 }
 
+void drawVibeLogo(int16_t x, int16_t y) {
+  lcd.drawLine(x + 2, y + 1, x + 9, y + 15, COLOR_CYAN);
+  lcd.drawLine(x + 9, y + 15, x + 16, y + 1, COLOR_CYAN);
+  lcd.drawFastHLine(x, y + 8, 3, COLOR_PINK);
+  lcd.drawFastHLine(x + 15, y + 8, 3, COLOR_PURPLE);
+  lcd.drawLine(x + 6, y + 7, x + 9, y + 4, COLOR_PINK);
+  lcd.drawLine(x + 9, y + 4, x + 12, y + 7, COLOR_PINK);
+  lcd.drawLine(x + 12, y + 7, x + 9, y + 10, COLOR_PINK);
+  lcd.drawLine(x + 9, y + 10, x + 6, y + 7, COLOR_PINK);
+  lcd.fillRect(x + 8, y + 6, 3, 3, COLOR_TEXT);
+  lcd.drawFastHLine(x + 6, y + 17, 7, COLOR_PURPLE);
+}
+
 void drawWindowChrome() {
   drawBackground();
   drawBeveledPanel(WINDOW_X, WINDOW_Y, WINDOW_WIDTH, WINDOW_HEIGHT,
@@ -812,28 +840,50 @@ void drawWindowChrome() {
 
 void drawBootScreen(const char* status, uint8_t progress) {
   const int16_t barX = 30;
-  const int16_t barY = 177;
+  const int16_t barY = 194;
   const int16_t barWidth = 180;
   const int16_t barHeight = 14;
   if (!bootScreenDrawn) {
     drawBackground();
-    drawBeveledPanel(16, 88, 208, 144, COLOR_SURFACE);
-    lcd.setTextDatum(lgfx::middle_center);
+    drawBeveledPanel(12, 65, 216, 190, COLOR_SURFACE);
+
+    drawVibeLogo(26, 77);
+    lcd.setTextDatum(lgfx::middle_left);
     lcd.setTextColor(COLOR_CYAN);
     lcd.setTextSize(2);
-    lcd.drawString("VIBE OS 27", SCREEN_WIDTH / 2, 119);
+    lcd.drawString("VIBE OS", 52, 86);
+    lcd.setTextSize(1);
+    lcd.setTextColor(COLOR_MUTED);
+    lcd.drawString("SYSTEM STARTUP", 53, 103);
+    lcd.drawFastHLine(28, 114, 184, COLOR_PURPLE);
+    lcd.drawFastHLine(28, 115, 64, COLOR_CYAN);
+
+    drawBeveledPanel(24, 122, 192, 48, COLOR_BACKGROUND);
+    lcd.setTextColor(COLOR_PINK);
+    lcd.drawString("CURRENT TASK", 33, 133);
+
+    lcd.setTextColor(COLOR_CYAN);
+    lcd.drawString("BOOT PROGRESS", 30, 183);
+
     lcd.drawRect(barX, barY, barWidth, barHeight, COLOR_CYAN);
     lcd.fillRect(barX + 2, barY + 2, barWidth - 4, barHeight - 4,
                  COLOR_BACKGROUND);
+
+    lcd.drawFastHLine(28, 220, 184, COLOR_PURPLE);
+    lcd.setTextDatum(lgfx::middle_center);
+    lcd.setTextColor(COLOR_MUTED);
+    lcd.drawString("FIRMWARE", SCREEN_WIDTH / 2, 229);
+    lcd.setTextColor(COLOR_TEXT);
+    lcd.drawString(APP_VERSION, SCREEN_WIDTH / 2, 242);
     bootScreenDrawn = true;
   }
 
   if (strcmp(status, bootStatus) != 0) {
-    lcd.fillRect(24, 141, 192, 24, COLOR_SURFACE);
-    lcd.setTextDatum(lgfx::middle_center);
+    lcd.fillRect(32, 142, 176, 21, COLOR_BACKGROUND);
+    lcd.setTextDatum(lgfx::middle_left);
     lcd.setTextColor(COLOR_TEXT);
     lcd.setTextSize(1);
-    lcd.drawString(status, SCREEN_WIDTH / 2, 153);
+    lcd.drawString(status, 33, 153);
     copyText(bootStatus, sizeof(bootStatus), status);
   }
 
@@ -851,19 +901,23 @@ void drawBootScreen(const char* status, uint8_t progress) {
   char progressText[5];
   snprintf(progressText, sizeof(progressText), "%u%%",
            static_cast<unsigned>(progress));
-  lcd.fillRect(88, 193, 64, 24, COLOR_SURFACE);
-  lcd.setTextDatum(lgfx::middle_center);
-  lcd.setTextColor(COLOR_MUTED);
-  lcd.drawString(progressText, SCREEN_WIDTH / 2, 205);
+  lcd.fillRect(172, 174, 40, 18, COLOR_SURFACE);
+  lcd.setTextDatum(lgfx::middle_right);
+  lcd.setTextColor(COLOR_PINK);
+  lcd.drawString(progressText, 210, 183);
 }
 
 void animateBootProgress(const char* status, uint8_t start, uint8_t end) {
-  for (uint16_t progress = start; progress < end; progress += 4) {
+  constexpr uint8_t PROGRESS_STEP = 5;
+  constexpr uint16_t STEP_DELAY_MS = 225;
+  constexpr uint16_t STAGE_PAUSE_MS = 180;
+  for (uint16_t progress = start; progress < end;
+       progress += PROGRESS_STEP) {
     drawBootScreen(status, progress);
-    delay(20);
+    delay(STEP_DELAY_MS);
   }
   drawBootScreen(status, end);
-  delay(40);
+  delay(STAGE_PAUSE_MS);
 }
 
 void drawTaskbar() {
@@ -873,10 +927,7 @@ void drawTaskbar() {
                    START_BUTTON_HEIGHT,
                    startMenuOpen ? COLOR_PURPLE : COLOR_SURFACE);
 
-  lcd.fillRect(START_BUTTON_X + 7, START_BUTTON_Y + 7, 5, 5, COLOR_PINK);
-  lcd.fillRect(START_BUTTON_X + 13, START_BUTTON_Y + 7, 5, 5, COLOR_CYAN);
-  lcd.fillRect(START_BUTTON_X + 7, START_BUTTON_Y + 13, 5, 5, COLOR_PURPLE);
-  lcd.fillRect(START_BUTTON_X + 13, START_BUTTON_Y + 13, 5, 5, COLOR_TEXT);
+  drawVibeLogo(START_BUTTON_X + 3, START_BUTTON_Y + 5);
 
   lcd.setTextDatum(lgfx::middle_left);
   lcd.setTextColor(COLOR_TEXT);
@@ -922,12 +973,12 @@ void calibrateTouchOnFirstBoot() {
 
   int32_t touchX;
   int32_t touchY;
-  while (lcd.getTouch(&touchX, &touchY)) {
+  while (displayDevice.getTouch(&touchX, &touchY)) {
     delay(20);
   }
 
   uint16_t parameters[8];
-  lcd.calibrateTouch(parameters, COLOR_CYAN, COLOR_BACKGROUND, 12);
+  displayDevice.calibrateTouch(parameters, COLOR_CYAN, COLOR_BACKGROUND, 12);
   calibrationSaveFailed = !saveTouchCalibration(parameters);
 }
 
@@ -1392,10 +1443,23 @@ bool installFirmwareFromSd() {
   return true;
 }
 
+enum class LauncherCategoryIcon {
+  Letter,
+  Network,
+  Code,
+  Folder,
+  Gamepad,
+  Media,
+  Tools,
+  System,
+  Settings,
+};
+
 struct LauncherCategory {
   char name[sizeof(ModuleInfo::category)];
   char icon[2];
   uint16_t accent;
+  LauncherCategoryIcon iconKind;
 };
 
 bool categoryNamesEqual(const char* first, const char* second) {
@@ -1410,6 +1474,35 @@ bool categoryNamesEqual(const char* first, const char* second) {
   return *first == '\0' && *second == '\0';
 }
 
+LauncherCategoryIcon launcherCategoryIconFor(const char* category) {
+  if (categoryNamesEqual(category, networkCategory.name)) {
+    return LauncherCategoryIcon::Network;
+  }
+  if (categoryNamesEqual(category, "Examples")) {
+    return LauncherCategoryIcon::Code;
+  }
+  if (categoryNamesEqual(category, "Other")) {
+    return LauncherCategoryIcon::Folder;
+  }
+  if (categoryNamesEqual(category, "Games")) {
+    return LauncherCategoryIcon::Gamepad;
+  }
+  if (categoryNamesEqual(category, "Media")) {
+    return LauncherCategoryIcon::Media;
+  }
+  if (categoryNamesEqual(category, "Tools") ||
+      categoryNamesEqual(category, "Utilities")) {
+    return LauncherCategoryIcon::Tools;
+  }
+  if (categoryNamesEqual(category, "System")) {
+    return LauncherCategoryIcon::System;
+  }
+  if (categoryNamesEqual(category, "Settings")) {
+    return LauncherCategoryIcon::Settings;
+  }
+  return LauncherCategoryIcon::Letter;
+}
+
 size_t getLauncherCategories(LauncherCategory* categories, size_t capacity) {
   size_t count = 0;
   if (capacity > 0) {
@@ -1418,6 +1511,7 @@ size_t getLauncherCategories(LauncherCategory* categories, size_t capacity) {
     copyText(categories[0].icon, sizeof(categories[0].icon),
              networkCategory.icon);
     categories[0].accent = networkCategory.accent;
+    categories[0].iconKind = LauncherCategoryIcon::Network;
     count = 1;
   }
 
@@ -1443,7 +1537,9 @@ size_t getLauncherCategories(LauncherCategory* categories, size_t capacity) {
           static_cast<char>(toupper(static_cast<unsigned char>(
               module->category[0])));
       categories[count].icon[1] = '\0';
-      categories[count].accent = moduleAppHost.accent;
+      categories[count].accent = CATEGORY_ACCENTS[count - 1];
+      categories[count].iconKind =
+          launcherCategoryIconFor(module->category);
       ++count;
     }
   }
@@ -1754,18 +1850,85 @@ void scanWifiNetworks() {
   }
 }
 
-void drawLauncherCard(const AppInfo& entry, int16_t x, int16_t y,
-                      int16_t width, int16_t height) {
+void drawLauncherCategoryIcon(LauncherCategoryIcon iconKind,
+                              const char* fallbackIcon, int16_t x, int16_t y,
+                              int16_t size) {
+  if (iconKind == LauncherCategoryIcon::Network) {
+    const int16_t centerX = x + size / 2;
+    const int16_t centerY = y + size / 2;
+    lcd.drawLine(centerX, centerY, x + 7, y + 7, COLOR_BACKGROUND);
+    lcd.drawLine(centerX, centerY, x + size - 7, y + 7, COLOR_BACKGROUND);
+    lcd.drawLine(centerX, centerY, centerX, y + size - 6, COLOR_BACKGROUND);
+    lcd.fillCircle(x + 7, y + 7, 3, COLOR_BACKGROUND);
+    lcd.fillCircle(x + size - 7, y + 7, 3, COLOR_BACKGROUND);
+    lcd.fillCircle(centerX, y + size - 6, 3, COLOR_BACKGROUND);
+    lcd.fillCircle(centerX, centerY, 3, COLOR_TEXT);
+  } else if (iconKind == LauncherCategoryIcon::Code) {
+    lcd.drawLine(x + 8, y + 6, x + 5, y + size / 2, COLOR_BACKGROUND);
+    lcd.drawLine(x + 5, y + size / 2, x + 8, y + size - 6,
+                 COLOR_BACKGROUND);
+    lcd.drawLine(x + size - 8, y + 6, x + size - 5, y + size / 2,
+                 COLOR_BACKGROUND);
+    lcd.drawLine(x + size - 5, y + size / 2, x + size - 8, y + size - 6,
+                 COLOR_BACKGROUND);
+    lcd.drawLine(x + size / 2 + 3, y + 5, x + size / 2 - 3, y + size - 5,
+                 COLOR_TEXT);
+  } else if (iconKind == LauncherCategoryIcon::Folder) {
+    lcd.fillRect(x + 5, y + 9, size - 10, 11, COLOR_BACKGROUND);
+    lcd.fillRect(x + 7, y + 6, 8, 4, COLOR_BACKGROUND);
+    lcd.drawFastHLine(x + 7, y + 11, size - 14, COLOR_TEXT);
+  } else if (iconKind == LauncherCategoryIcon::Gamepad) {
+    lcd.drawRect(x + 4, y + 8, size - 8, 11, COLOR_BACKGROUND);
+    lcd.drawFastHLine(x + 6, y + 13, 7, COLOR_BACKGROUND);
+    lcd.drawFastVLine(x + 9, y + 10, 7, COLOR_BACKGROUND);
+    lcd.fillCircle(x + size - 8, y + 11, 2, COLOR_TEXT);
+    lcd.fillCircle(x + size - 6, y + 15, 2, COLOR_TEXT);
+  } else if (iconKind == LauncherCategoryIcon::Media) {
+    lcd.drawLine(x + 8, y + 6, x + 8, y + size - 6, COLOR_BACKGROUND);
+    lcd.drawLine(x + 8, y + 6, x + size - 6, y + size / 2,
+                 COLOR_BACKGROUND);
+    lcd.drawLine(x + size - 6, y + size / 2, x + 8, y + size - 6,
+                 COLOR_BACKGROUND);
+  } else if (iconKind == LauncherCategoryIcon::Tools) {
+    const int16_t centerX = x + size / 2;
+    const int16_t centerY = y + size / 2;
+    lcd.drawCircle(centerX, centerY, 6, COLOR_BACKGROUND);
+    lcd.drawFastHLine(centerX - 10, centerY, 4, COLOR_BACKGROUND);
+    lcd.drawFastHLine(centerX + 7, centerY, 4, COLOR_BACKGROUND);
+    lcd.drawFastVLine(centerX, centerY - 10, 4, COLOR_BACKGROUND);
+    lcd.drawFastVLine(centerX, centerY + 7, 4, COLOR_BACKGROUND);
+    lcd.fillCircle(centerX, centerY, 2, COLOR_TEXT);
+  } else if (iconKind == LauncherCategoryIcon::System) {
+    lcd.drawRect(x + 5, y + 5, size - 10, 13, COLOR_BACKGROUND);
+    lcd.drawFastHLine(x + 8, y + 8, size - 16, COLOR_TEXT);
+    lcd.drawFastHLine(x + 8, y + 12, size - 16, COLOR_BACKGROUND);
+    lcd.drawFastVLine(x + size / 2, y + 18, 3, COLOR_BACKGROUND);
+    lcd.drawFastHLine(x + 9, y + 21, size - 18, COLOR_BACKGROUND);
+  } else if (iconKind == LauncherCategoryIcon::Settings) {
+    lcd.drawFastHLine(x + 5, y + 8, size - 10, COLOR_BACKGROUND);
+    lcd.drawFastHLine(x + 5, y + size / 2, size - 10, COLOR_BACKGROUND);
+    lcd.drawFastHLine(x + 5, y + size - 8, size - 10, COLOR_BACKGROUND);
+    lcd.fillCircle(x + 10, y + 8, 2, COLOR_TEXT);
+    lcd.fillCircle(x + size - 9, y + size / 2, 2, COLOR_TEXT);
+    lcd.fillCircle(x + 13, y + size - 8, 2, COLOR_TEXT);
+  } else {
+    lcd.setTextDatum(lgfx::middle_center);
+    lcd.setTextColor(COLOR_BACKGROUND);
+    lcd.setTextSize(1);
+    lcd.drawString(fallbackIcon, x + size / 2, y + size / 2);
+  }
+}
+
+void drawLauncherCard(
+    const AppInfo& entry, int16_t x, int16_t y, int16_t width, int16_t height,
+    LauncherCategoryIcon categoryIcon = LauncherCategoryIcon::Letter) {
   drawBeveledPanel(x, y, width, height, COLOR_SURFACE);
   const int16_t iconSize = height >= 60 ? 30 : 26;
   const int16_t iconX = x + 10;
   const int16_t iconY = y + (height - iconSize) / 2;
   drawBeveledPanel(iconX, iconY, iconSize, iconSize, entry.accent);
 
-  lcd.setTextDatum(lgfx::middle_center);
-  lcd.setTextColor(COLOR_BACKGROUND, entry.accent);
-  lcd.setTextSize(1);
-  lcd.drawString(entry.icon, iconX + iconSize / 2, iconY + iconSize / 2);
+  drawLauncherCategoryIcon(categoryIcon, entry.icon, iconX, iconY, iconSize);
 
   lcd.setTextDatum(lgfx::top_left);
   lcd.setTextColor(COLOR_TEXT, COLOR_SURFACE);
@@ -1802,7 +1965,7 @@ void drawStartMenu() {
   const int16_t menuItemX = WINDOW_X + 8;
   const int16_t menuItemWidth = MENU_WIDTH - 16;
   drawLauncherCard(settingsApp, menuItemX, ROOT_SETTINGS_Y, menuItemWidth,
-                   ROOT_SETTINGS_HEIGHT);
+                   ROOT_SETTINGS_HEIGHT, LauncherCategoryIcon::Settings);
 
   LauncherCategory categories[ModuleRuntime::MAX_MODULES + 1] = {};
   const size_t categoryCount =
@@ -1821,7 +1984,7 @@ void drawStartMenu() {
     const int16_t y =
         ROOT_CATEGORY_TOP + row * (ROOT_CATEGORY_HEIGHT + ROOT_CATEGORY_GAP);
     drawLauncherCard(categoryApp, menuItemX, y, menuItemWidth,
-                     ROOT_CATEGORY_HEIGHT);
+                     ROOT_CATEGORY_HEIGHT, categories[index].iconKind);
   }
 
   if (pageCount > 1) {
@@ -1852,17 +2015,14 @@ void drawHome() {
   const int16_t panelWidth = WINDOW_WIDTH - 40;
   drawBeveledPanel(panelX, panelY, panelWidth, 112, COLOR_SURFACE);
 
-  const int16_t logoX = SCREEN_WIDTH / 2 - 10;
+  const int16_t logoX = SCREEN_WIDTH / 2 - 9;
   const int16_t logoY = panelY + 14;
-  lcd.fillRect(logoX, logoY, 8, 8, COLOR_PINK);
-  lcd.fillRect(logoX + 10, logoY, 8, 8, COLOR_CYAN);
-  lcd.fillRect(logoX, logoY + 10, 8, 8, COLOR_PURPLE);
-  lcd.fillRect(logoX + 10, logoY + 10, 8, 8, COLOR_TEXT);
+  drawVibeLogo(logoX, logoY);
 
   lcd.setTextDatum(lgfx::middle_center);
   lcd.setTextColor(COLOR_CYAN);
   lcd.setTextSize(2);
-  lcd.drawString("VIBE OS 27", SCREEN_WIDTH / 2, panelY + 52);
+  lcd.drawString("VIBE OS", SCREEN_WIDTH / 2, panelY + 52);
   lcd.drawFastHLine(panelX + 16, panelY + 68, panelWidth - 32, COLOR_PURPLE);
   lcd.setTextSize(1);
   lcd.setTextColor(COLOR_MUTED);
@@ -1914,7 +2074,7 @@ void drawAppScreen() {
     lcd.drawString(module == nullptr ? "MODULE" : module->name,
                    SCREEN_WIDTH / 2, 55);
     if (moduleRuntime.running()) {
-      moduleRuntime.draw();
+      moduleRuntime.draw(*drawingTarget);
     }
     if (!moduleRuntime.running()) {
       lcd.setTextColor(COLOR_WARNING);
@@ -1992,13 +2152,186 @@ void openModule(size_t index) {
   currentScreen = Screen::App;
   startMenuOpen = false;
   categoryMenuOpen = false;
-  moduleRuntime.start(index, lcd);
+  moduleRuntime.start(index, *drawingTarget);
   drawAppScreen();
 }
 
 bool isInside(int32_t x, int32_t y, int16_t left, int16_t top,
               int16_t width, int16_t height) {
   return x >= left && x < left + width && y >= top && y < top + height;
+}
+
+void setBmp16(uint8_t* bytes, size_t offset, uint16_t value) {
+  bytes[offset] = static_cast<uint8_t>(value);
+  bytes[offset + 1] = static_cast<uint8_t>(value >> 8);
+}
+
+void setBmp32(uint8_t* bytes, size_t offset, uint32_t value) {
+  bytes[offset] = static_cast<uint8_t>(value);
+  bytes[offset + 1] = static_cast<uint8_t>(value >> 8);
+  bytes[offset + 2] = static_cast<uint8_t>(value >> 16);
+  bytes[offset + 3] = static_cast<uint8_t>(value >> 24);
+}
+
+bool nextScreenshotPath(char* path, size_t pathSize) {
+  File directory = SD.open(SCREENSHOTS_DIRECTORY);
+  if (!directory || !directory.isDirectory()) {
+    directory.close();
+    Serial.println("Unable to open the Screenshots folder.");
+    return false;
+  }
+
+  uint32_t greatestNumber = 0;
+  File entry = directory.openNextFile();
+  while (entry) {
+    if (!entry.isDirectory()) {
+      const char* entryPath = entry.name();
+      const char* name = strrchr(entryPath, '/');
+      name = name == nullptr ? entryPath : name + 1;
+      constexpr char PREFIX[] = "Screenshot_";
+      if (strncmp(name, PREFIX, sizeof(PREFIX) - 1) == 0) {
+        const char* digits = name + sizeof(PREFIX) - 1;
+        const char* extension = strstr(digits, ".bmp");
+        bool validDigits = extension != nullptr && extension[4] == '\0' &&
+                           extension > digits;
+        for (const char* character = digits;
+             validDigits && character < extension; ++character) {
+          validDigits = isdigit(static_cast<unsigned char>(*character));
+        }
+        if (validDigits) {
+          const unsigned long number = strtoul(digits, nullptr, 10);
+          if (number > greatestNumber && number <= UINT32_MAX) {
+            greatestNumber = static_cast<uint32_t>(number);
+          }
+        }
+      }
+    }
+    entry.close();
+    entry = directory.openNextFile();
+  }
+  directory.close();
+
+  if (greatestNumber == UINT32_MAX) {
+    Serial.println("Screenshot filename sequence is exhausted.");
+    return false;
+  }
+  snprintf(path, pathSize, "%s/Screenshot_%06lu.bmp", SCREENSHOTS_DIRECTORY,
+           static_cast<unsigned long>(greatestNumber + 1));
+  return true;
+}
+
+bool renderScreenToScreenshotBuffer() {
+  if (screenshotCanvas.getBuffer() == nullptr) {
+    screenshotCanvas.setColorDepth(8);
+    if (screenshotCanvas.createSprite(SCREEN_WIDTH, SCREEN_HEIGHT) == nullptr) {
+      Serial.println("Unable to allocate screenshot framebuffer.");
+      return false;
+    }
+  }
+
+  lgfx::LovyanGFX* previousTarget = drawingTarget;
+  drawingTarget = &screenshotCanvas;
+  screenshotCanvas.fillScreen(COLOR_BACKGROUND);
+  drawCurrentScreen();
+  drawingTarget = previousTarget;
+  return true;
+}
+
+bool saveScreenshot() {
+  if (!sdCardAvailable) {
+    Serial.println("Cannot save screenshot: SD card is unavailable.");
+    return false;
+  }
+
+  if (!renderScreenToScreenshotBuffer()) {
+    return false;
+  }
+
+  char path[64];
+  if (!nextScreenshotPath(path, sizeof(path))) {
+    return false;
+  }
+
+  constexpr size_t ROW_BYTES =
+      ((static_cast<size_t>(SCREEN_WIDTH) * 3 + 3) / 4) * 4;
+  constexpr uint32_t IMAGE_BYTES =
+      static_cast<uint32_t>(ROW_BYTES) * SCREEN_HEIGHT;
+  constexpr uint32_t FILE_BYTES = 54 + IMAGE_BYTES;
+  uint8_t header[54] = {};
+  header[0] = 'B';
+  header[1] = 'M';
+  setBmp32(header, 2, FILE_BYTES);
+  setBmp32(header, 10, sizeof(header));
+  setBmp32(header, 14, 40);
+  setBmp32(header, 18, SCREEN_WIDTH);
+  setBmp32(header, 22, SCREEN_HEIGHT);
+  setBmp16(header, 26, 1);
+  setBmp16(header, 28, 24);
+  setBmp32(header, 34, IMAGE_BYTES);
+  setBmp32(header, 38, 2835);
+  setBmp32(header, 42, 2835);
+
+  File image = SD.open(path, FILE_WRITE);
+  if (!image || image.isDirectory()) {
+    image.close();
+    Serial.printf("Unable to create screenshot: %s\n", path);
+    return false;
+  }
+
+  bool writeSucceeded = image.write(header, sizeof(header)) == sizeof(header);
+  bool pixelsSeen = false;
+  RGBColor pixels[SCREEN_WIDTH];
+  uint8_t row[ROW_BYTES];
+  for (int32_t bmpY = 0; writeSucceeded && bmpY < SCREEN_HEIGHT; ++bmpY) {
+    screenshotCanvas.readRectRGB(0, SCREEN_HEIGHT - bmpY - 1, SCREEN_WIDTH, 1,
+                                 pixels);
+    for (int32_t x = 0; x < SCREEN_WIDTH; ++x) {
+      pixelsSeen = pixelsSeen || pixels[x].r != 0 || pixels[x].g != 0 ||
+                   pixels[x].b != 0;
+      const size_t pixelOffset = static_cast<size_t>(x) * 3;
+      row[pixelOffset] = pixels[x].b;
+      row[pixelOffset + 1] = pixels[x].g;
+      row[pixelOffset + 2] = pixels[x].r;
+    }
+    writeSucceeded = image.write(row, sizeof(row)) == sizeof(row);
+  }
+
+  image.flush();
+  const bool complete =
+      writeSucceeded && pixelsSeen && image.size() == FILE_BYTES;
+  image.close();
+  if (!complete) {
+    SD.remove(path);
+    Serial.printf("Screenshot capture or write failed: %s\n", path);
+    return false;
+  }
+
+  lcd.fillScreen(COLOR_TEXT);
+  delay(80);
+  drawCurrentScreen();
+  Serial.printf("Screenshot saved: %s\n", path);
+  return true;
+}
+
+bool handleScreenshotButton(int32_t x, int32_t y) {
+  const bool hit =
+      isInside(x, y, SCREEN_WIDTH - SCREENSHOT_BUTTON_SIZE, 0,
+               SCREENSHOT_BUTTON_SIZE, SCREENSHOT_BUTTON_SIZE);
+  if (!hit) {
+    screenshotTapPending = false;
+    return false;
+  }
+
+  const uint32_t now = millis();
+  if (screenshotTapPending &&
+      now - screenshotTapAt <= SCREENSHOT_DOUBLE_TAP_MS) {
+    screenshotTapPending = false;
+    saveScreenshot();
+  } else {
+    screenshotTapPending = true;
+    screenshotTapAt = now;
+  }
+  return true;
 }
 
 void drawSdFormatPrompt() {
@@ -2053,7 +2386,7 @@ void setBrightnessFromTouch(int32_t x) {
 
   displayBrightness = newBrightness;
   brightnessSliderChanged = true;
-  lcd.setBrightness(displayBrightness);
+  displayDevice.setBrightness(displayBrightness);
   drawBrightnessControl();
 }
 
@@ -2268,6 +2601,10 @@ void openApp(const AppInfo& app) {
 }
 
 void handleTouch(int32_t x, int32_t y) {
+  if (handleScreenshotButton(x, y)) {
+    return;
+  }
+
   if (sdFormatPromptPending) {
     if (isInside(x, y, 22, 188, 88, 32)) {
       sdFormatPromptPending = false;
@@ -2670,6 +3007,8 @@ void handleTouch(int32_t x, int32_t y) {
 
 }  // namespace
 
+#undef lcd
+
 void setup() {
   Serial.begin(115200);
 
@@ -2679,22 +3018,35 @@ void setup() {
     Serial.println("SD application folders could not be initialized.");
   }
 
-  lcd.init();
-  lcd.setRotation(0);
+  displayDevice.init();
+  displayDevice.setRotation(0);
 
-  lcd.setBrightness(DEFAULT_BRIGHTNESS);
-  drawBootScreen(sdCardAvailable ? "SD card mounted" : "SD card unavailable",
+  displayDevice.setBrightness(DEFAULT_BRIGHTNESS);
+  drawBootScreen(sdCardAvailable ? "SD card ready" : "SD card unavailable",
                  0);
-  delay(100);
+  delay(500);
 
-  drawBootScreen("Loading system settings", 0);
+  drawBootScreen("Reading saved system settings", 0);
   settingsStorageFailed = !loadSettings();
-  if (!loadWifiCredentials()) {
+  animateBootProgress(settingsStorageFailed ? "Using default settings"
+                                            : "Applying saved settings",
+                      0, 12);
+
+  drawBootScreen("Reading saved Wi-Fi details", 12);
+  const bool wifiDetailsLoaded = loadWifiCredentials();
+  if (!wifiDetailsLoaded) {
     settingsStorageFailed = true;
   }
-  lcd.setBrightness(displayBrightness);
-  animateBootProgress("Loading system settings", 0, 25);
+  displayDevice.setBrightness(displayBrightness);
+  animateBootProgress(hasSavedWifi ? "Saved Wi-Fi network found"
+                                   : wifiDetailsLoaded
+                                         ? "No saved Wi-Fi network"
+                                         : "Wi-Fi details unavailable",
+                      12, 24);
 
+  drawBootScreen(hasSavedWifi ? "Starting saved Wi-Fi"
+                              : "Preparing Wi-Fi settings",
+                 24);
   WiFi.mode(WIFI_STA);
   WiFi.persistent(false);
   WiFi.setAutoReconnect(true);
@@ -2706,28 +3058,50 @@ void setup() {
     wifiConnectStartedAt = millis();
     copyText(wifiMessage, sizeof(wifiMessage), "Connecting to saved network");
   }
-  animateBootProgress("Loading Wi-Fi info", 25, 45);
+  animateBootProgress(hasSavedWifi ? "Connecting to saved network"
+                                   : "Wi-Fi ready for setup",
+                      24, 42);
 
-  drawBootScreen("Loading calibration info", 45);
+  drawBootScreen("Checking touch calibration", 42);
   uint16_t calibration[8];
   const bool calibrationLoaded = loadTouchCalibration(calibration);
-  animateBootProgress("Loading calibration info", 45, 68);
   if (calibrationLoaded) {
-    lcd.setTouchCalibrate(calibration);
+    displayDevice.setTouchCalibrate(calibration);
+    animateBootProgress("Touch calibration loaded", 42, 58);
   } else {
+    animateBootProgress("Touch setup is required", 42, 58);
     calibrateTouchOnFirstBoot();
   }
 
-  drawBootScreen("Loading SD modules", 68);
+  drawBootScreen("Searching SD card for apps", 58);
+  bool moduleDiscoverySucceeded = true;
   if (sdCardAvailable) {
     if (!moduleRuntime.discover()) {
       Serial.println("SD module discovery failed.");
+      moduleDiscoverySucceeded = false;
     }
   }
-  animateBootProgress(sdCardAvailable ? "Loading SD modules"
+  animateBootProgress(sdCardAvailable ? "Searching SD card for apps"
                                       : "SD card unavailable",
-                      68, 92);
-  animateBootProgress("Starting launcher", 92, 100);
+                      58, 86);
+  char moduleStatus[40];
+  if (!sdCardAvailable) {
+    copyText(moduleStatus, sizeof(moduleStatus), "SD card apps unavailable");
+  } else if (!moduleDiscoverySucceeded) {
+    copyText(moduleStatus, sizeof(moduleStatus), "Could not read SD card apps");
+  } else if (moduleRuntime.count() == 0) {
+    copyText(moduleStatus, sizeof(moduleStatus), "No SD card apps found");
+  } else {
+    snprintf(moduleStatus, sizeof(moduleStatus), "%u SD card app%s ready",
+             static_cast<unsigned>(moduleRuntime.count()),
+             moduleRuntime.count() == 1 ? "" : "s");
+  }
+  drawBootScreen(moduleStatus, 86);
+  delay(400);
+
+  animateBootProgress("Preparing the home screen", 86, 100);
+  drawBootScreen("VibeOS ready", 100);
+  delay(400);
 
   lastActivityAt = millis();
   drawHome();
@@ -2736,14 +3110,14 @@ void setup() {
 void loop() {
   int32_t x;
   int32_t y;
-  const bool touching = lcd.getTouch(&x, &y);
+  const bool touching = displayDevice.getTouch(&x, &y);
 
   if (touching) {
     lastActivityAt = millis();
     if (displaySleeping) {
       displaySleeping = false;
       displayDimmed = false;
-      lcd.setBrightness(displayBrightness);
+      displayDevice.setBrightness(displayBrightness);
       touchWasDown = true;
       updateWifiConnection();
       delay(20);
@@ -2751,7 +3125,7 @@ void loop() {
     }
     if (displayDimmed) {
       displayDimmed = false;
-      lcd.setBrightness(displayBrightness);
+      displayDevice.setBrightness(displayBrightness);
     }
   }
 
@@ -2779,13 +3153,13 @@ void loop() {
   if (!touching && !displaySleeping) {
     const uint32_t idleTime = millis() - lastActivityAt;
     if (idleTime >= static_cast<uint32_t>(sleepTimeoutMinutes) * 60000UL) {
-      lcd.setBrightness(0);
+      displayDevice.setBrightness(0);
       displaySleeping = true;
       displayDimmed = false;
     } else if (!displayDimmed &&
                idleTime >= static_cast<uint32_t>(dimTimeoutMinutes) *
                                60000UL) {
-      lcd.setBrightness(max<uint8_t>(1, displayBrightness / 4));
+      displayDevice.setBrightness(max<uint8_t>(1, displayBrightness / 4));
       displayDimmed = true;
     }
   }

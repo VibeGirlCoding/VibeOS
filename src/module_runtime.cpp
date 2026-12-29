@@ -219,6 +219,7 @@ bool initializeSdLayout() {
       ensureDirectory(MODULES_DIRECTORY) &&
       ensureDirectory("/Shared") && ensureDirectory(SHARED_LUA_DIRECTORY) &&
       ensureDirectory(SHARED_ASSETS_DIRECTORY) &&
+      ensureDirectory("/Screenshots") &&
       ensureDirectory("/.vibeos") && ensureDirectory(SYSTEM_DIRECTORY) &&
       ensureDirectory("/.vibeos/firmware") &&
       ensureDirectory(FIRMWARE_INCOMING_DIRECTORY);
@@ -280,7 +281,7 @@ const ModuleInfo* ModuleRuntime::moduleAt(size_t index) const {
   return index < moduleCount_ ? &modules_[index] : nullptr;
 }
 
-bool ModuleRuntime::start(size_t index, CYD& display) {
+bool ModuleRuntime::start(size_t index, lgfx::LovyanGFX& display) {
   stop();
   if (index >= moduleCount_) {
     setError("Module index is out of range.");
@@ -354,9 +355,12 @@ bool ModuleRuntime::loadModule(size_t index) {
   return true;
 }
 
-void ModuleRuntime::draw() {
+void ModuleRuntime::draw(lgfx::LovyanGFX& display) {
   if (running_) {
+    lgfx::LovyanGFX* previousDisplay = display_;
+    display_ = &display;
     call("onDraw");
+    display_ = previousDisplay;
   }
 }
 

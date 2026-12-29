@@ -2,7 +2,11 @@
 
 #include <Arduino.h>
 
-class CYD;
+namespace lgfx {
+inline namespace v1 {
+class LovyanGFX;
+}
+}
 extern "C" {
 struct lua_State;
 struct lua_Debug;
@@ -30,8 +34,8 @@ public:
   void clear();
   size_t count() const;
   const ModuleInfo* moduleAt(size_t index) const;
-  bool start(size_t index, CYD& display);
-  void draw();
+  bool start(size_t index, lgfx::LovyanGFX& display);
+  void draw(lgfx::LovyanGFX& display);
   void touch(int32_t x, int32_t y);
   bool update();
   void stop();
@@ -77,7 +81,7 @@ private:
   size_t activeIndex_ = MAX_MODULES;
   size_t luaMemoryUsed_ = 0;
   void* luaState_ = nullptr;
-  CYD* display_ = nullptr;
+  lgfx::LovyanGFX* display_ = nullptr;
   uint32_t lastUpdateAt_ = 0;
   bool running_ = false;
   char error_[112] = {};
