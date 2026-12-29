@@ -41,7 +41,7 @@ constexpr uint16_t CATEGORY_ACCENTS[ModuleRuntime::MAX_MODULES] = {
     rgb565(238, 119, 85),   rgb565(84, 180, 232),  rgb565(237, 120, 203),
 };
 
-constexpr char APP_VERSION[] = "0.1.0";
+constexpr char APP_VERSION[] = "0.1.1";
 constexpr int16_t SCREEN_WIDTH = 240;
 constexpr int16_t SCREEN_HEIGHT = 320;
 constexpr int16_t WINDOW_X = 6;
@@ -144,8 +144,7 @@ constexpr char TOUCH_CALIBRATION_TEMP_PATH[] =
 constexpr char TOUCH_CALIBRATION_BACKUP_PATH[] =
     "/.vibeos/system/touch.bak";
 constexpr char SCREENSHOTS_DIRECTORY[] = "/Screenshots";
-constexpr char FIRMWARE_UPDATE_PATH[] =
-    "/.vibeos/firmware/incoming/update.bin";
+constexpr char FIRMWARE_UPDATES_DIRECTORY[] = "/Updates";
 constexpr int8_t SD_CS_PIN = 5;
 constexpr int8_t SD_SCK_PIN = 18;
 constexpr int8_t SD_MISO_PIN = 19;
@@ -248,6 +247,136 @@ void copyText(char* destination, size_t destinationSize, const char* source) {
   }
   strncpy(destination, source, destinationSize - 1);
   destination[destinationSize - 1] = '\0';
+}
+
+struct FirmwareVersion {
+  uint32_t major;
+  uint32_t minor;
+  uint32_t patch;
+};
+
+bool readFirmwareVersionPart(const char*& cursor, uint32_t& part) {
+  if (*cursor < '0' || *cursor > '9') {
+    return false;
+  }
+
+  part = 0;
+  do {
+    const uint32_t digit = static_cast<uint32_t>(*cursor - '0');
+    if (part > (UINT32_MAX - digit) / 10) {
+      return false;
+    }
+    part = part * 10 + digit;
+    ++cursor;
+  } while (*cursor >= '0' && *cursor <= '9');
+  return true;
+}
+
+bool parseStableFirmwareVersion(const char* name, FirmwareVersion& version) {
+  constexpr char PREFIX[] = "update-v";
+  constexpr char SUFFIX[] = "-stable.bin";
+  if (strncmp(name, PREFIX, sizeof(PREFIX) - 1) != 0) {
+    return false;
+  }
+
+  const char* cursor = name + sizeof(PREFIX) - 1;
+  return readFirmwareVersionPart(cursor, version.major) && *cursor++ == '.' &&
+         readFirmwareVersionPart(cursor, version.minor) && *cursor++ == '.' &&
+         readFirmwareVersionPart(cursor, version.patch) &&
+         strcmp(cursor, SUFFIX) == 0;
+}
+
+int compareFirmwareVersions(const FirmwareVersion& left,
+                            const FirmwareVersion& right) {
+  if (left.major != right.major) {
+    return left.major > right.major ? 1 : -1;
+  }
+  if (left.minor != right.minor) {
+    return left.minor > right.minor ? 1 : -1;
+  }
+  if (left.patch != right.patch) {
+    return left.patch > right.patch ? 1 : -1;
+  }
+  return 0;
+}
+
+bool isFirmwareImageName(const char* name) {
+  constexpr char PREFIX[] = "update";
+  constexpr char SUFFIX[] = ".bin";
+  const size_t nameLength = strlen(name);
+  return nameLength >= sizeof(PREFIX) - 1 + sizeof(SUFFIX) - 1 &&
+         strncmp(name, PREFIX, sizeof(PREFIX) - 1) == 0 &&
+         strcmp(name + nameLength - (sizeof(SUFFIX) - 1), SUFFIX) == 0;
+}
+
+File openFirmwareImage() {
+  Serial.printf("Scanning %s for update*.bin firmware images.\n",
+                FIRMWARE_UPDATES_DIRECTORY);
+  File directory = SD.open(FIRMWARE_UPDATES_DIRECTORY, FILE_READ);
+  if (!directory || !directory.isDirectory()) {
+    Serial.println("Firmware update directory could not be opened.");
+    directory.close();
+    return File();
+  }
+
+  char latestVersionedName[256] = {};
+  FirmwareVersion latestVersion = {};
+  bool hasVersionedImage = false;
+  char fallbackName[256] = {};
+  bool hasFallbackImage = false;
+
+  File entry = directory.openNextFile();
+  while (entry) {
+    const bool isDirectory = entry.isDirectory();
+    const size_t entrySize = entry.size();
+    const char* entryPath = entry.name();
+    Serial.printf("Firmware update entry: %s (%s, %lu bytes)\n", entryPath,
+                  isDirectory ? "directory" : "file",
+                  static_cast<unsigned long>(entrySize));
+    if (!isDirectory && entrySize > 0) {
+      const char* name = strrchr(entryPath, '/');
+      name = name == nullptr ? entryPath : name + 1;
+      if (isFirmwareImageName(name)) {
+        FirmwareVersion version = {};
+        if (parseStableFirmwareVersion(name, version)) {
+          const int comparison =
+              hasVersionedImage
+                  ? compareFirmwareVersions(version, latestVersion)
+                  : 1;
+          if (comparison > 0 ||
+              (comparison == 0 &&
+               strcmp(name, latestVersionedName) > 0)) {
+            copyText(latestVersionedName, sizeof(latestVersionedName), name);
+            latestVersion = version;
+            hasVersionedImage = true;
+          }
+        } else if (!hasFallbackImage || strcmp(name, fallbackName) > 0) {
+          copyText(fallbackName, sizeof(fallbackName), name);
+          hasFallbackImage = true;
+        }
+      }
+    }
+    entry.close();
+    entry = directory.openNextFile();
+  }
+  directory.close();
+
+  const char* selectedName =
+      hasVersionedImage ? latestVersionedName : fallbackName;
+  if (!hasVersionedImage && !hasFallbackImage) {
+    Serial.println("No non-empty update*.bin firmware image found.");
+    return File();
+  }
+  char imagePath[272];
+  snprintf(imagePath, sizeof(imagePath), "%s/%s",
+           FIRMWARE_UPDATES_DIRECTORY, selectedName);
+  Serial.printf("Selected firmware image: %s\n", imagePath);
+  File image = SD.open(imagePath, FILE_READ);
+  if (!image || image.isDirectory() || image.size() == 0) {
+    Serial.println("Selected firmware image could not be opened or is empty.");
+    image.close();
+  }
+  return image;
 }
 
 bool initializeSdCard() {
@@ -1323,8 +1452,7 @@ void drawFirmwareUpdate() {
   lcd.setTextSize(1);
   lcd.setTextColor(COLOR_TEXT);
 
-  File image = sdCardAvailable ? SD.open(FIRMWARE_UPDATE_PATH, FILE_READ)
-                               : File();
+  File image = sdCardAvailable ? openFirmwareImage() : File();
   const bool imageAvailable = image && !image.isDirectory();
   if (imageAvailable) {
     char imageInfo[36];
@@ -1333,14 +1461,17 @@ void drawFirmwareUpdate() {
     lcd.drawString("UPDATE IMAGE FOUND", SCREEN_WIDTH / 2, 98);
     lcd.setTextColor(COLOR_MUTED);
     lcd.drawString(imageInfo, SCREEN_WIDTH / 2, 120);
-    lcd.drawString("Ready to validate and install", SCREEN_WIDTH / 2, 142);
+    const char* imageName = image.name();
+    const char* nameStart = strrchr(imageName, '/');
+    lcd.drawString(nameStart == nullptr ? imageName : nameStart + 1,
+                   SCREEN_WIDTH / 2, 142);
   } else {
     lcd.drawString(sdCardAvailable ? "NO UPDATE IMAGE FOUND"
                                   : "SD CARD NOT MOUNTED",
                    SCREEN_WIDTH / 2, 102);
     lcd.setTextColor(COLOR_MUTED);
-    lcd.drawString("Copy update.bin to:", SCREEN_WIDTH / 2, 126);
-    lcd.drawString("/.vibeos/firmware/incoming", SCREEN_WIDTH / 2, 146);
+    lcd.drawString("Place update*.bin in /Updates", SCREEN_WIDTH / 2, 126);
+    lcd.drawString("Highest stable version selected", SCREEN_WIDTH / 2, 146);
   }
   image.close();
 
@@ -1398,7 +1529,7 @@ void updateFirmwareProgress(size_t completed, size_t total) {
 
 bool installFirmwareFromSd() {
   firmwareUpdateMessage[0] = '\0';
-  File image = SD.open(FIRMWARE_UPDATE_PATH, FILE_READ);
+  File image = openFirmwareImage();
   if (!image || image.isDirectory() || image.size() == 0) {
     image.close();
     copyText(firmwareUpdateMessage, sizeof(firmwareUpdateMessage),
@@ -2816,8 +2947,7 @@ void handleTouch(int32_t x, int32_t y) {
         drawAppScreen();
       } else if (settingsPage == SettingsPage::FirmwareUpdate &&
                  isInside(x, y, CARD_X, 178, CARD_WIDTH, 36)) {
-        File image = sdCardAvailable ? SD.open(FIRMWARE_UPDATE_PATH, FILE_READ)
-                                     : File();
+        File image = sdCardAvailable ? openFirmwareImage() : File();
         const bool imageAvailable =
             image && !image.isDirectory() && image.size() > 0;
         image.close();

@@ -1,6 +1,6 @@
 # VibeOS
 
-**Version:** `0.1.0` — stable release.
+**Version:** `0.1.1` — stable release.
 
 > **SD card required:** VibeOS requires a mounted FAT32 microSD card to
 > function properly. System settings, touch calibration, Lua modules, and
@@ -48,20 +48,19 @@ to `Other`.
 │       ├── assets/       # Module-specific images and files
 │       ├── lib/          # Module-specific Lua libraries
 │       └── data/         # Created automatically for module data
+├── Updates/
+│   └── update-v0.1.1-stable.bin
 ├── Shared/
 │   ├── Assets/           # Shared JPG assets
 │   └── Lua/              # Shared Lua libraries
-└── .vibeos/              # Hidden OS and firmware-update files
-    ├── system/
-    │   ├── settings.json # Display and power settings
-    │   └── touch.cal     # Touchscreen calibration
-    └── firmware/
-        └── incoming/
-            └── update.bin
+└── .vibeos/              # Hidden OS files
+    └── system/
+        ├── settings.json # Display and power settings
+        └── touch.cal     # Touchscreen calibration
 ```
 
-The card's `Modules`, `Shared`, and hidden `.vibeos` folders are created
-automatically. To try the included example, copy
+The card's `Modules`, `Updates`, `Shared`, and hidden `.vibeos` folders are
+created automatically. To try the included example, copy
 `examples/sdcard/Modules/hello` into the card's `Modules` folder, then restart
 or eject/remount the card in Settings. Each module needs a `manifest.json`:
 
@@ -111,8 +110,9 @@ the SD card but installed into flash.
 
 ## SD firmware updates
 
-Place a firmware image named `update.bin` at
-`/.vibeos/firmware/incoming/update.bin`, then open **Settings > Firmware
+Place firmware images in `/Updates` with names matching `update*.bin`, such as
+`update-v0.1.1-stable.bin`. If multiple versioned stable images are present,
+the updater selects the numerically highest version. Open **Settings > Firmware
 Update** and confirm the on-screen prompt. A successful update reboots the
 device. Install only firmware images you trust.
 

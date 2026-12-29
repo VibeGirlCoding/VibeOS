@@ -20,7 +20,7 @@ constexpr char MODULES_DIRECTORY[] = "/Modules";
 constexpr char SHARED_LUA_DIRECTORY[] = "/Shared/Lua";
 constexpr char SHARED_ASSETS_DIRECTORY[] = "/Shared/Assets";
 constexpr char SYSTEM_DIRECTORY[] = "/.vibeos/system";
-constexpr char FIRMWARE_INCOMING_DIRECTORY[] = "/.vibeos/firmware/incoming";
+constexpr char FIRMWARE_UPDATES_DIRECTORY[] = "/Updates";
 
 void copyString(char* destination, size_t size, const char* source) {
   if (size == 0) {
@@ -220,9 +220,8 @@ bool initializeSdLayout() {
       ensureDirectory("/Shared") && ensureDirectory(SHARED_LUA_DIRECTORY) &&
       ensureDirectory(SHARED_ASSETS_DIRECTORY) &&
       ensureDirectory("/Screenshots") &&
-      ensureDirectory("/.vibeos") && ensureDirectory(SYSTEM_DIRECTORY) &&
-      ensureDirectory("/.vibeos/firmware") &&
-      ensureDirectory(FIRMWARE_INCOMING_DIRECTORY);
+      ensureDirectory(FIRMWARE_UPDATES_DIRECTORY) &&
+      ensureDirectory("/.vibeos") && ensureDirectory(SYSTEM_DIRECTORY);
   if (!created) {
     return false;
   }
